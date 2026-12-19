@@ -4,7 +4,7 @@
 
 Работает со штатной темой OpenCart 4.1 (Bootstrap 5) и с AI Simple. Скрипт подсказок написан на обычном JavaScript, jQuery и классы темы не нужны. Витрина получает один скрипт и один файл стилей, подключённые событием в `<head>`.
 
-Номер версии и совместимость — по [правилам OCN](../VERSIONING.md).
+Номер версии и совместимость — по [правилам OCN](https://github.com/ruOpenCart/opencart/blob/4.x.x.x-ru/ocn/VERSIONING.md).
 
 ## Требования
 
@@ -122,7 +122,7 @@
 
 Каталог пакета: `ocn_search.ocmod`. Будущий репозиторий: `ruOpenCart/ocn-search`.
 
-Общий код OCN (версия и совместимость, обновление, история и резервные копии, меню «OCN») встроен копией из [ocn-kit](../kit/README.md): файлы `*/kit/*` и `system/library/kit/kit.json`. Не правьте их в пакете. Измените ocn-kit и встройте заново:
+Общий код OCN (версия и совместимость, обновление, история и резервные копии, меню «OCN») встроен копией из [ocn-kit](https://github.com/ruOpenCart/ocn-kit): файлы `*/kit/*` и `system/library/kit/kit.json`. Не правьте их в пакете. Измените ocn-kit и встройте заново:
 
 ```text
 php ocn/kit/embed.php ocn/search/ocn_search.ocmod
