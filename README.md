@@ -10,7 +10,7 @@
 >
 > Search settings may exclude products from results. Test the action on a test store first. Proceed on a live store only if you understand the consequences. Make an independent backup of the files and database before any destructive action.
 
-[Версия 1.0.0](CHANGELOG.md) · OpenCart 4.1.0.4 · PHP от 8.1 · `ocn_search.ocmod.zip`
+[Версия 1.0.1](CHANGELOG.md) · OpenCart 4.1.0.4 · PHP от 8.1 · `ocn_search.ocmod.zip`
 
 Быстрый поиск магазина. Под строкой поиска в шапке и на странице результатов появляются подсказки: товары, категории и производители. Страница результатов штатного `product/search` находит товары по названию, тегам, модели и артикулам из «Данные товара → Идентификаторы» (`product_code`), ставит точные совпадения выше, исправляет раскладку клавиатуры и одну опечатку и сообщает, по какому запросу показаны результаты.
 
