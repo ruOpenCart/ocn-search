@@ -218,7 +218,19 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 		$start = max(0, (int)($data['start'] ?? 0));
 		$limit = max(1, (int)($data['limit'] ?? 20));
 		$columns = implode(', ', $this->statement);
-		return $this->db->query("SELECT p.*, pd.*, $columns " . $match['sql'] . $this->orderSql($match['term'], $data) . " LIMIT $start,$limit")->rows;
+		$order = $this->orderSql($match['term'], $data);
+
+		// Only price and rating sorts need computed columns before pagination.
+		if (!in_array($data['sort'] ?? '', ['p.price', 'rating'], true)) {
+			$language = (int)$this->config->get('config_language_id');
+			$page = "SELECT p.product_id " . $match['sql'] . $order . " LIMIT $start,$limit";
+
+			return $this->db->query("SELECT p.*, pd.*, $columns FROM ($page) AS hits
+				JOIN " . DB_PREFIX . "product p ON p.product_id = hits.product_id
+				JOIN " . DB_PREFIX . "product_description pd ON pd.product_id = p.product_id AND pd.language_id = $language" . $order)->rows;
+		}
+
+		return $this->db->query("SELECT p.*, pd.*, $columns " . $match['sql'] . $order . " LIMIT $start,$limit")->rows;
 	}
 
 	public function suggestProducts(string $search, int $limit, bool $prices, array $data = []): array {

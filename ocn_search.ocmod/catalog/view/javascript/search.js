@@ -61,8 +61,10 @@
     box.id = 'ocn-search-suggest-' + (++uid)
     box.hidden = true
     input.autocomplete = 'off'
+    container.append(box)
     input.setAttribute('aria-controls', box.id)
-    input.setAttribute('aria-expanded', 'false')
+    // The popup contains links and buttons, not listbox options.
+    box.setAttribute('aria-live', 'polite')
 
     const lifetime = new AbortController()
     const { signal } = lifetime
@@ -85,18 +87,19 @@
       box.hidden = true
       box.replaceChildren()
       box.removeAttribute('aria-busy')
-      input.setAttribute('aria-expanded', 'false')
+      input.removeAttribute('data-ocn-suggestions-open')
     }
 
     function reveal() {
       if (!box.isConnected) container.append(box)
       place()
       box.hidden = false
-      input.setAttribute('aria-expanded', 'true')
+      input.setAttribute('data-ocn-suggestions-open', '')
     }
 
     function dispose() {
       hide()
+      input.removeAttribute('aria-controls')
       box.remove()
       lifetime.abort()
       bound.delete(input)
