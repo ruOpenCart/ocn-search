@@ -1,5 +1,5 @@
 # Run from the fork root through docker/ports.php search temp <vanilla|theme|re> --.
-param([Parameter(Mandatory)][ValidateSet('1.0.1','1.0.2')][string]$From)
+param([Parameter(Mandatory)][ValidateSet('1.0.1','1.0.2','1.0.3')][string]$From)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
@@ -16,6 +16,10 @@ $fixtures = 'ocn/search/dist/acceptance-1.0.3'
 $source = "$fixtures/$From/ocn_search.ocmod.zip"
 $updater = "$fixtures/ocn_updater.ocmod.zip"
 $target = 'ocn/search/dist/1.0.3/ocn_search.ocmod.zip'
+if ($From -eq '1.0.3') {
+    $source = $target
+    $target = 'ocn/search/dist/1.1.0/ocn_search.ocmod.zip'
+}
 $re = 'ocn/re/dist/opencart-4.1.0.4.RE3.zip'
 $theme = 'ocn/theme/dist/ocn_theme_ai_simple.ocmod.zip'
 $language = 'ocn/language/dist/ocn_language_russian.ocmod.zip'

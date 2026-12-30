@@ -38,6 +38,16 @@
             <div id="help-limit" class="form-text">{{ help_limit }}</div>
           </div>
         </div>
+        <fieldset class="mt-4" aria-describedby="help-synonyms">
+          <legend class="h5">{{ text_synonyms }}</legend>
+          <p id="help-synonyms" class="form-text">{{ help_synonyms }}</p>
+          {% for key, value in {synonyms_ru: synonyms_ru, synonyms_en: synonyms_en} %}
+            <div class="mb-3">
+              <label for="input-{{ key }}" class="form-label fw-semibold">{{ _context['entry_' ~ key] }}</label>
+              <textarea id="input-{{ key }}" name="{{ key }}" class="form-control" rows="5" spellcheck="false" aria-describedby="help-synonyms" placeholder="{{ _context['example_' ~ key]|e('html_attr') }}">{{ value|e }}</textarea>
+            </div>
+          {% endfor %}
+        </fieldset>
       </section>
       <section role="tabpanel" id="ocn-search-settings_history" aria-labelledby="ocn-search-tab-settings_history" tabindex="0" hidden
                data-settings-history data-url="{{ settings_history_url }}" data-kind="search" data-id="0" data-labels="{{ history_labels|escape('html_attr') }}"></section>

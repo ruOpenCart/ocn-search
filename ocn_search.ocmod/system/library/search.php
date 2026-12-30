@@ -29,6 +29,8 @@ final class Search {
 
 	/** Name => [min, max] of the numeric settings. */
 	public const RANGES = ['limit' => [1, 10]];
+	public const DICTIONARIES = ['ru-ru' => 'synonyms_ru', 'en-gb' => 'synonyms_en'];
+	public const DICTIONARY_LIMIT = 12000;
 
 	/** @return array<string, int> */
 	public static function defaultSettings(): array {
@@ -46,7 +48,7 @@ final class Search {
 	 *
 	 * @param array<string, mixed> $stored
 	 *
-	 * @return array<string, int>
+	 * @return array<string, int|string>
 	 */
 	public static function fromStored(array $stored): array {
 		$result = [];
@@ -62,11 +64,46 @@ final class Search {
 			}
 		}
 
+		foreach (self::DICTIONARIES as $key) {
+			$value = $stored[self::GROUP . '_' . $key] ?? '';
+			$result[$key] = is_string($value) ? $value : '';
+		}
+
 		return $result;
 	}
 
 	/**
-	 * Names of the settings that are not 0/1 switches or whole numbers inside their range.
+	 * One group per line, with 2–5 equivalent terms separated by a pipe.
+	 * Return null for an invalid dictionary, or a map of normalized terms to their alternatives.
+	 */
+	public static function dictionary(string $text): ?array {
+		if (strlen($text) > self::DICTIONARY_LIMIT || !mb_check_encoding($text, 'UTF-8')) return null;
+		$lines = preg_split('/\R/u', $text);
+		$groups = [];
+		$count = 0;
+		foreach ($lines as $line) {
+			if (trim($line) === '') continue;
+			$terms = array_map(self::normalize(...), explode('|', $line));
+			if (++$count > 100 || count($terms) < 2 || count($terms) > 5 || count(array_unique($terms)) !== count($terms)) return null;
+			foreach ($terms as $term) {
+				if (!preg_match('/^[^\p{C}|]{2,128}$/uD', $term) || isset($groups[$term])) return null;
+				$groups[$term] = array_values(array_diff($terms, [$term]));
+			}
+		}
+		return $groups;
+	}
+
+	private static function normalize(string $term): string {
+		return mb_strtolower(trim((string)preg_replace('/\s+/u', ' ', $term)), 'UTF-8');
+	}
+
+	public static function alternatives(array $dictionary, string $query): array {
+		$key = self::normalize(html_entity_decode($query, ENT_QUOTES, 'UTF-8'));
+		return array_map(fn(string $term) => htmlspecialchars($term, ENT_COMPAT, 'UTF-8'), $dictionary[$key] ?? []);
+	}
+
+	/**
+	 * Names of invalid switches, numeric settings and dictionaries.
 	 *
 	 * @param array<string, mixed> $stored keyed with the group prefix
 	 *
@@ -87,6 +124,11 @@ final class Search {
 			if (!is_scalar($value) || !preg_match('/^\d{1,3}$/D', (string)$value) || (int)$value < $min || (int)$value > $max) {
 				$result[] = $key;
 			}
+		}
+
+		foreach (self::DICTIONARIES as $key) {
+			$value = $stored[self::GROUP . '_' . $key] ?? '';
+			if (!is_string($value) || self::dictionary($value) === null) $result[] = $key;
 		}
 
 		return $result;

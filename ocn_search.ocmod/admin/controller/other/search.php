@@ -73,6 +73,9 @@ class Search extends \Opencart\System\Engine\Controller {
 
 		if (!$this->user->hasPermission('modify', self::ROUTE)) {
 			$json['error']['warning'] = $this->language->get('error_permission');
+			$this->response->addHeader('Content-Type: application/json');
+			$this->response->setOutput(json_encode($json));
+			return;
 		}
 
 		$post = $this->request->post;
@@ -86,12 +89,24 @@ class Search extends \Opencart\System\Engine\Controller {
 			$settings[Settings::GROUP . '_' . $key] = is_scalar($post[$key] ?? null) ? trim((string)$post[$key]) : '';
 		}
 
+		$this->load->model('setting/setting');
+		$previous = $this->model_setting_setting->getSetting(Settings::GROUP, 0);
+		foreach (Settings::DICTIONARIES as $key) {
+			$name = Settings::GROUP . '_' . $key;
+			if (array_key_exists($key, $post)) {
+				$settings[$name] = is_string($post[$key]) ? html_entity_decode($post[$key], ENT_QUOTES, 'UTF-8') : $post[$key];
+			} elseif (isset($previous[$name])) {
+				$settings[$name] = $previous[$name];
+			}
+		}
+
 		foreach (Settings::invalid($settings) as $key) {
-			$json['error'][$key] = sprintf($this->language->get('error_range'), Settings::RANGES[$key][0] ?? 0, Settings::RANGES[$key][1] ?? 1);
+			$json['error'][$key] = in_array($key, Settings::DICTIONARIES, true)
+				? sprintf($this->language->get('error_dictionary'), $this->language->get('entry_' . $key), Settings::DICTIONARY_LIMIT)
+				: sprintf($this->language->get('error_range'), Settings::RANGES[$key][0] ?? 0, Settings::RANGES[$key][1] ?? 1);
 		}
 
 		if (!$json) {
-			$this->load->model('setting/setting');
 			$this->load->model('extension/ocn_search/kit/settings_history');
 
 			$before = $this->model_extension_ocn_search_kit_settings_history->read(self::HISTORY_KIND, 0, self::HISTORY_SOURCE);

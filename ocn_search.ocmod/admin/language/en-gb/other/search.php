@@ -1,4 +1,11 @@
 <?php
+$_['text_synonyms'] = 'Synonym dictionaries';
+$_['entry_synonyms_ru'] = 'Russian (ru-ru)';
+$_['entry_synonyms_en'] = 'English (en-gb)';
+$_['example_synonyms_ru'] = 'ИБП | бесперебойник';
+$_['example_synonyms_en'] = 'flash drive | USB stick';
+$_['help_synonyms'] = 'One group per line. Separate 2 to 5 equivalent words or phrases with |. A group applies when the entire query matches a term. Results matching the original query appear first.';
+$_['error_dictionary'] = '%s: use up to 100 groups, 2 to 5 unique terms per line, 2 to 128 characters per term and up to %d bytes in total. Use each term in only one group.';
 // Heading
 $_['heading_title']      = 'OCN: Search';
 

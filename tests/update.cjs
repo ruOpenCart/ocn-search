@@ -9,7 +9,8 @@ const {chromium} = require('playwright')
 const from = process.argv[2]
 const published = {
   '1.0.1': 'd2705c9fa6e689eac45e1f41b38cfdd54e4c86ea441d63aed785af67fe491b18',
-  '1.0.2': '7fa1023b903b9f9bdf93b932157ea08382e52954453fcbc987c9cf610ff9fef6'
+  '1.0.2': '7fa1023b903b9f9bdf93b932157ea08382e52954453fcbc987c9cf610ff9fef6',
+  '1.0.3': 'd59b4e133fe7a5234cdf118b3f9332acd0f1ef690e9844a61fc6fc6bf8037b8f'
 }
 const {OCN_PROJECT: project, OCN_TARGET: profile, OCN_HTTP_PORT: port, OCN_DB_PORT: dbPort} = process.env
 assert(published[from] && /^ocn-search-243[3-8]0-[a-f0-9]+$/.test(project))
@@ -19,9 +20,11 @@ const root = path.resolve(__dirname, '../../re/build', project, 'upload')
 const code = 'ocn_search'
 const search = 'extension/ocn_search/other/search'
 const center = 'extension/ocn_updater/other/updater'
-const targetVersion = '1.0.3'
-const candidate = path.resolve(__dirname, '../dist/1.0.3/ocn_search.ocmod.zip')
-const source = path.resolve(__dirname, '../dist/acceptance-1.0.3', from, 'ocn_search.ocmod.zip')
+const targetVersion = from === '1.0.3' ? '1.1.0' : '1.0.3'
+const candidate = path.resolve(__dirname, '../dist', targetVersion, 'ocn_search.ocmod.zip')
+const source = from === '1.0.3'
+  ? path.resolve(__dirname, '../dist/1.0.3/ocn_search.ocmod.zip')
+  : path.resolve(__dirname, '../dist/acceptance-1.0.3', from, 'ocn_search.ocmod.zip')
 const updater = path.resolve(__dirname, '../dist/acceptance-1.0.3/ocn_updater.ocmod.zip')
 const storage = path.join(root, 'system/storage')
 const archive = path.join(storage, 'marketplace/ocn_search.ocmod.zip')
@@ -39,9 +42,10 @@ async function run() {
   const marker = 'private function request(string $url, $file = null): string {'
   const repo = 'ruOpenCart/ocn-search'
   const release = 'https://github.com/' + repo + '/releases'
-  const asset = release + '/download/v1.0.3/ocn_search.ocmod.zip'
-  const entry = {version: targetVersion, url: release + '/tag/v1.0.3', asset, sha256: hash}
-  const metadata = {tag_name: 'v1.0.3', draft: false, prerelease: false, assets: [{
+  const tag = 'v' + targetVersion
+  const asset = release + '/download/' + tag + '/ocn_search.ocmod.zip'
+  const entry = {version: targetVersion, url: release + '/tag/' + tag, asset, sha256: hash}
+  const metadata = {tag_name: tag, draft: false, prerelease: false, assets: [{
     name: 'ocn_search.ocmod.zip', state: 'uploaded', browser_download_url: asset,
     size: fs.statSync(candidate).size, digest: 'sha256:' + hash
   }]}
@@ -253,6 +257,43 @@ async function run() {
     await action('restore')
     await verify(from, published[from], true)
     assert.deepEqual(sql("SELECT slot FROM oc_ocn_snapshots WHERE code='ocn_search'"), [])
+
+    if (targetVersion === '1.1.0') {
+      await page.goto(url(center))
+      await action('preview')
+      await action('update')
+      for (const {language_id: languageId} of languages) {
+        sql(`INSERT IGNORE INTO oc_product_description (product_id, language_id, name, description, tag, meta_title, meta_description, meta_keyword)
+            SELECT product_id, ${Number(languageId)}, name, description, tag, meta_title, meta_description, meta_keyword
+            FROM oc_product_description WHERE name='iPhone' AND language_id <> ${Number(languageId)}`)
+      }
+      const dictionaries = {synonyms_en: 'iPhone | MacBook Air', synonyms_ru: 'iPhone | MacBook Pro'}
+      const settings = {status: 1, suggest: 1, history: 1, limit: 3, ...dictionaries}
+      const save = async form => (await page.request.post(url(search + '.save'), {form})).json()
+      assert((await save(settings)).success)
+      assert((await save({...settings, synonyms_en: 'MacBook Air | MacBook Air'})).error.synonyms_en)
+      for (const [lang, alias, other] of [['en-gb', 'MacBook Air', 'MacBook Pro'], ['ru-ru', 'MacBook Pro', 'MacBook Air']]) {
+        await language(lang)
+        await page.goto(url(search))
+        for (const [key, value] of Object.entries(dictionaries)) {
+          assert.equal(await page.locator('#input-' + key).inputValue(), value)
+        }
+        const query = new URLSearchParams({language: lang, search: 'iPhone'})
+        const suggest = async term => {
+          const params = new URLSearchParams(query)
+          params.set('search', term)
+          const endpoint = base + 'index.php?route=extension/ocn_search/search.suggest&' + params
+          return (await (await page.request.get(endpoint)).json()).products.map(product => product.name)
+        }
+        assert.deepEqual(await suggest('  IPHONE  '), ['iPhone', alias])
+        assert((await suggest(alias)).includes('iPhone'), 'symmetric group')
+        assert(!(await suggest(other)).includes('iPhone'), 'separate dictionaries')
+        await page.goto(base + 'index.php?route=product/search&sort=pd.name&order=DESC&' + query)
+        const products = page.locator('#product-search a').filter({hasText: new RegExp('^\\s*(iPhone|' + alias + '|' + other + ')\\s*$')})
+        assert.deepEqual((await products.allTextContents()).map(name => name.trim()), ['iPhone', alias])
+      }
+      console.log('Verified localized dictionaries, validation, direct priority, suggestions and sorted results')
+    }
   } finally {
     if (original) fs.writeFileSync(github, original)
     if (fs.existsSync(fixture)) fs.unlinkSync(fixture)

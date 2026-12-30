@@ -1,6 +1,10 @@
 <?php
 namespace Opencart\Catalog\Model\Extension\OcnSearch;
 
+use Opencart\System\Library\Extension\OcnSearch\Search as Settings;
+
+require_once DIR_EXTENSION . 'ocn_search/system/library/search.php';
+
 /**
  * Search of the store: products by name, tag, model and the codes of product_code (SKU and others), with the correction of
  * the keyboard layout and of one typo. Extends the catalog's product model to reuse its discount and special expressions
@@ -8,9 +12,23 @@ namespace Opencart\Catalog\Model\Extension\OcnSearch;
  */
 class Search extends \Opencart\Catalog\Model\Catalog\Product {
 	private array $resolved = [];
+	private ?array $dictionary = null;
 
 	private function pattern(string $search): string {
 		return $this->db->escape(strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']));
+	}
+
+	private function synonyms(string $query): array {
+		if ($this->dictionary === null) {
+			$this->dictionary = [];
+			$key = Settings::DICTIONARIES[$this->config->get('config_language')] ?? null;
+			if ($key !== null) {
+				$this->load->model('setting/setting');
+				$text = $this->model_setting_setting->getValue(Settings::GROUP . '_' . $key, 0);
+				$this->dictionary = Settings::dictionary($text) ?? [];
+			}
+		}
+		return Settings::alternatives($this->dictionary, $query);
 	}
 
 	// A category is an additional restriction, never a replacement for the
@@ -46,17 +64,18 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 		return '(' . implode($operator, array_map(fn($word) => "$field LIKE '%" . $this->pattern($word) . "%' ESCAPE '!'", $words)) . ')';
 	}
 
-	private function matchSql(string $term, string $tag, bool $description): string {
+	private function matchSql(string $term, string $tag, bool $description, bool $phrase = false): string {
 		$like = $this->pattern($term);
+		$text = fn(string $field, string $value) => $phrase ? "$field LIKE '%$like%' ESCAPE '!'" : $this->words($field, $value);
 		$match = [
-			$this->words('pd.name', $term),
-			$this->words('pd.tag', $tag ?: $term),
+			$text('pd.name', $term),
+			$text('pd.tag', $tag ?: $term),
 			"p.model LIKE '%$like%' ESCAPE '!'",
 			"EXISTS (SELECT 1 FROM " . DB_PREFIX . "product_code code WHERE code.product_id=p.product_id
 				AND (code.value LIKE '$like%' ESCAPE '!' OR (code.code='SKU' AND code.value LIKE '%$like%' ESCAPE '!')))"
 		];
-		if ($description) $match[] = $this->words('pd.description', $term);
-		return ' AND (' . implode(' OR ', $match) . ')';
+		if ($description) $match[] = $text('pd.description', $term);
+		return '(' . implode(' OR ', $match) . ')';
 	}
 
 	private function layout(string $query): string {
@@ -151,7 +170,7 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 		$scope = $this->scope($data);
 		$key = serialize([$scope, $term, $tag, $description, $this->config->get('config_product_search')]);
 		if (isset($this->resolved[$key])) return $this->resolved[$key];
-		$empty = ['sql' => '', 'term' => '', 'correction' => ''];
+		$empty = ['sql' => '', 'term' => '', 'correction' => '', 'direct' => ''];
 		if ($term === '' || mb_strlen(html_entity_decode($term, ENT_QUOTES, 'UTF-8')) > 128 || mb_strlen($tag) > 128) return $empty;
 		foreach (['original', 'layout', 'typo'] as $mode) {
 			$query = match ($mode) {
@@ -160,7 +179,13 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 				'typo' => $this->typo($term, $scope)
 			};
 			if ($query === '' || ($mode !== 'original' && $query === $term)) continue;
-			$sql = $scope . $this->matchSql($query, $tag, $description);
+			$direct = $this->matchSql($query, $tag, $description);
+			$alternatives = $this->synonyms($query);
+			$matches = [$direct];
+			foreach ($alternatives as $alternative) {
+				$matches[] = $this->matchSql($alternative, '', $description, true);
+			}
+			$sql = $scope . ' AND (' . implode(' OR ', $matches) . ')';
 			$row = $this->db->query("SELECT pd.name, p.model $sql LIMIT 1")->row;
 			if ($row) {
 				$correction = $mode === 'original' ? '' : html_entity_decode($query, ENT_QUOTES, 'UTF-8');
@@ -170,7 +195,7 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 						$correction = html_entity_decode($found[0], ENT_QUOTES, 'UTF-8');
 					}
 				}
-				return $this->resolved[$key] = ['sql' => $sql, 'term' => $query, 'correction' => $correction];
+				return $this->resolved[$key] = ['sql' => $sql, 'term' => $query, 'correction' => $correction, 'direct' => $alternatives ? $direct : ''];
 			}
 		}
 		return $this->resolved[$key] = $empty;
@@ -191,7 +216,7 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 		return $match['sql'] ? (int)$this->db->query("SELECT COUNT(*) AS total " . $match['sql'])->row['total'] : 0;
 	}
 
-	private function orderSql(string $term, array $data): string {
+	private function orderSql(string $term, array $data, string $direct): string {
 		$direction = ($data['order'] ?? 'ASC') === 'DESC' ? 'DESC' : 'ASC';
 		$sort = $data['sort'] ?? 'p.sort_order';
 		$field = match ($sort) {
@@ -200,7 +225,7 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 			'p.quantity', 'rating', 'p.date_added' => $sort,
 			default => 'p.sort_order'
 		};
-		$order = " ORDER BY ";
+		$order = " ORDER BY " . ($direct !== '' ? "$direct DESC, " : '');
 		if ($field === 'p.sort_order') {
 			$exact = $this->db->escape($term);
 			$prefix = $this->pattern($term);
@@ -218,7 +243,7 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 		$start = max(0, (int)($data['start'] ?? 0));
 		$limit = max(1, (int)($data['limit'] ?? 20));
 		$columns = implode(', ', $this->statement);
-		$order = $this->orderSql($match['term'], $data);
+		$order = $this->orderSql($match['term'], $data, $match['direct']);
 
 		// Only price and rating sorts need computed columns before pagination.
 		if (!in_array($data['sort'] ?? '', ['p.price', 'rating'], true)) {
@@ -250,7 +275,7 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 		if ($prices) {
 			$sql .= ", p.price, p.tax_class_id, " . $this->statement['discount'] . ", " . $this->statement['special'];
 		}
-		$sql .= $match['sql'] . $this->orderSql($match['term'], []) . ' LIMIT ' . max(1, min(10, $limit));
+		$sql .= $match['sql'] . $this->orderSql($match['term'], [], $match['direct']) . ' LIMIT ' . max(1, min(10, $limit));
 
 		$products = $this->db->query($sql)->rows;
 		if (!$products) {
@@ -308,25 +333,36 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 		return true;
 	}
 
+	private function suggestName(string $field, string $search): array {
+		$pattern = $this->pattern($search);
+		$direct = "$field LIKE '%$pattern%' ESCAPE '!'";
+		$matches = [$direct];
+		foreach ($this->synonyms($search) as $alternative) {
+			$matches[] = "$field LIKE '%" . $this->pattern($alternative) . "%' ESCAPE '!'";
+		}
+		$order = count($matches) > 1 ? "($direct) DESC, " : '';
+		return ['(' . implode(' OR ', $matches) . ')', "$order($field LIKE '$pattern%' ESCAPE '!') DESC"];
+	}
+
 	public function suggestCategories(string $search): array {
 		$store = (int)$this->config->get('config_store_id');
 		$language = (int)$this->config->get('config_language_id');
-		$pattern = $this->pattern($search);
+		[$match, $order] = $this->suggestName('cd.name', $search);
 		return $this->db->query("SELECT cd.name, GROUP_CONCAT(cp.path_id ORDER BY cp.level SEPARATOR '_') AS path
 			FROM `" . DB_PREFIX . "category_description` cd
 			JOIN `" . DB_PREFIX . "category_path` cp ON cp.category_id = cd.category_id
 			LEFT JOIN `" . DB_PREFIX . "category` c ON c.category_id = cp.path_id AND c.status = 1
 			LEFT JOIN `" . DB_PREFIX . "category_to_store` cs ON cs.category_id = c.category_id AND cs.store_id = " . $store . "
-			WHERE cd.language_id = " . $language . " AND cd.name LIKE '%" . $pattern . "%' ESCAPE '!'
+			WHERE cd.language_id = " . $language . " AND $match
 			GROUP BY cd.category_id, cd.name HAVING COUNT(cs.category_id) = COUNT(*)
-			ORDER BY (cd.name LIKE '" . $pattern . "%' ESCAPE '!') DESC, cd.name, cd.category_id LIMIT 3")->rows;
+			ORDER BY $order, cd.name, cd.category_id LIMIT 3")->rows;
 	}
 
 	public function suggestManufacturers(string $search): array {
-		$pattern = $this->pattern($search);
+		[$match, $order] = $this->suggestName('m.name', $search);
 		return $this->db->query("SELECT m.manufacturer_id, m.name FROM `" . DB_PREFIX . "manufacturer` m
 			JOIN `" . DB_PREFIX . "manufacturer_to_store` ms ON ms.manufacturer_id = m.manufacturer_id
-			WHERE ms.store_id = " . (int)$this->config->get('config_store_id') . " AND m.name LIKE '%" . $pattern . "%' ESCAPE '!'
-			ORDER BY (m.name LIKE '" . $pattern . "%' ESCAPE '!') DESC, m.name, m.manufacturer_id LIMIT 3")->rows;
+			WHERE ms.store_id = " . (int)$this->config->get('config_store_id') . " AND $match
+			ORDER BY $order, m.name, m.manufacturer_id LIMIT 3")->rows;
 	}
 }
