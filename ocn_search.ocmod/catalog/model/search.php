@@ -33,14 +33,14 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 
 	// A category is an additional restriction, never a replacement for the
 	// store and language checks. EXISTS keeps multi-category products unique.
-	private function scope(array $data): string {
+	private function scope(array $data, string $candidates = ''): string {
 		$store = (int)$this->config->get('config_store_id');
 		$language = (int)$this->config->get('config_language_id');
 		$category = (int)($data['filter_category_id'] ?? 0);
 		$from = " FROM " . DB_PREFIX . "product p
 			JOIN " . DB_PREFIX . "product_to_store ps ON ps.product_id=p.product_id AND ps.store_id=$store
 			JOIN " . DB_PREFIX . "product_description pd ON pd.product_id=p.product_id AND pd.language_id=$language
-			WHERE p.status=1 AND p.date_available<=NOW()";
+			$candidates WHERE p.status=1 AND p.date_available<=NOW()";
 		if ($category) {
 			$descendants = !empty($data['filter_sub_category']);
 			$from .= " AND EXISTS (SELECT 1 FROM " . DB_PREFIX . "product_to_category pc
@@ -64,18 +64,67 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 		return '(' . implode($operator, array_map(fn($word) => "$field LIKE '%" . $this->pattern($word) . "%' ESCAPE '!'", $words)) . ')';
 	}
 
-	private function matchSql(string $term, string $tag, bool $description, bool $phrase = false): string {
+	private function predicates(string $term, string $tag, bool $description, bool $phrase): array {
 		$like = $this->pattern($term);
 		$text = fn(string $field, string $value) => $phrase ? "$field LIKE '%$like%' ESCAPE '!'" : $this->words($field, $value);
-		$match = [
-			$text('pd.name', $term),
-			$text('pd.tag', $tag ?: $term),
-			"p.model LIKE '%$like%' ESCAPE '!'",
-			"EXISTS (SELECT 1 FROM " . DB_PREFIX . "product_code code WHERE code.product_id=p.product_id
-				AND (code.value LIKE '$like%' ESCAPE '!' OR (code.code='SKU' AND code.value LIKE '%$like%' ESCAPE '!')))"
+		$fields = [$text('pd.name', $term), $text('pd.tag', $tag ?: $term)];
+		if ($description) $fields[] = $text('pd.description', $term);
+		return [
+			'pd' => '(' . implode(' OR ', $fields) . ')',
+			'p' => "p.model LIKE '%$like%' ESCAPE '!'",
+			'code' => "(code.value LIKE '$like%' ESCAPE '!' OR (code.code='SKU' AND code.value LIKE '%$like%' ESCAPE '!'))"
 		];
-		if ($description) $match[] = $text('pd.description', $term);
-		return '(' . implode(' OR ', $match) . ')';
+	}
+
+	private function matchSql(string $term, string $tag, bool $description, bool $phrase = false): string {
+		$where = $this->predicates($term, $tag, $description, $phrase);
+		return '(' . $where['pd'] . ' OR ' . $where['p'] . ' OR EXISTS (SELECT 1 FROM ' . DB_PREFIX .
+			'product_code code WHERE code.product_id=p.product_id AND ' . $where['code'] . '))';
+	}
+
+	// Scan narrow projections independently instead of joining all translations,
+	// stores and codes before applying a cross-table OR. Keep visibility in scope.
+	private function candidates(string $term, string $tag, bool $description, array $alternatives): string {
+		$parts = [$this->predicates($term, $tag, $description, false)];
+		foreach ($alternatives as $alt) $parts[] = $this->predicates($alt, '', $description, true);
+		$union = [];
+		foreach (['pd'=>'product_description', 'p'=>'product', 'code'=>'product_code'] as $alias=>$table) {
+			$language = $alias === 'pd' ? 'pd.language_id=' . (int)$this->config->get('config_language_id') . ' AND ' : '';
+			$union[] = "SELECT $alias.product_id FROM " . DB_PREFIX . "$table $alias WHERE $language(" .
+				implode(' OR ', array_column($parts, $alias)) . ')';
+		}
+		return ' JOIN (' . implode(' UNION ', $union) . ') matches_ocn ON matches_ocn.product_id=p.product_id';
+	}
+
+	// Cache only short ID lists in a bounded set of slots. A slot collision is a
+	// miss. Recheck the original predicates and visibility; never store rows or prices.
+	private function findHits(string $sql, string $source): array {
+		$cache = $this->config->get('cache_engine') === 'file' ? $this->registry->get('cache') : null;
+		if ($cache) {
+			$digest = hash('sha256', serialize([$sql, date('Ymd'), $this->config->get('config_customer_group_id'),
+				$this->config->get('config_tax'), $this->registry->get('session')->data['currency'] ?? '']));
+			$slot = 'product.ocn_search.ids.' . substr($digest, 0, 2);
+			try {
+				$hit = $cache->get($slot);
+				if (($hit['key'] ?? '') === $digest && ($hit['until'] ?? 0) > time() &&
+						!empty($hit['ids']) && is_array($hit['ids']) && count($hit['ids']) <= 512) {
+					$ids = implode(',', array_map('intval', $hit['ids']));
+					$rows = $this->db->query("SELECT p.product_id, pd.name, p.model $sql AND p.product_id IN ($ids) LIMIT 513")->rows;
+					if (count($rows) === count($hit['ids'])) return $rows;
+				}
+			} catch (\Throwable $e) {
+				$cache = null;
+			}
+		}
+		$rows = $this->db->query("SELECT p.product_id, pd.name, p.model $source LIMIT 513")->rows;
+		if ($cache && $rows && count($rows) <= 512) {
+			try {
+				$cache->set($slot, ['key'=>$digest, 'until'=>time()+30, 'ids'=>array_column($rows,'product_id')], 30);
+			} catch (\Throwable $e) {
+				// The rows remain usable if the optional cache cannot be written.
+			}
+		}
+		return $rows;
 	}
 
 	private function layout(string $query): string {
@@ -186,7 +235,20 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 				$matches[] = $this->matchSql($alternative, '', $description, true);
 			}
 			$sql = $scope . ' AND (' . implode(' OR ', $matches) . ')';
-			$row = $this->db->query("SELECT pd.name, p.model $sql LIMIT 1")->row;
+			$total = null;
+			if (defined('OCN_RE_VERSION') && (string)$this->config->get('re_catalog_fast') !== '0') {
+				$source = $this->scope($data, $this->candidates($query, $tag, $description, $alternatives));
+				$hits = $this->findHits($sql, $source);
+				$row = $hits[0] ?? [];
+				if (count($hits) <= 512 && $row) {
+					$total = count($hits);
+					$sql = $scope . ' AND p.product_id IN (' . implode(',', array_map('intval', array_column($hits, 'product_id'))) . ')';
+				} else {
+					$sql = $source;
+				}
+			} else {
+				$row = $this->db->query("SELECT pd.name, p.model $sql LIMIT 1")->row;
+			}
 			if ($row) {
 				$correction = $mode === 'original' ? '' : html_entity_decode($query, ENT_QUOTES, 'UTF-8');
 				if ($mode === 'layout') {
@@ -195,7 +257,7 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 						$correction = html_entity_decode($found[0], ENT_QUOTES, 'UTF-8');
 					}
 				}
-				return $this->resolved[$key] = ['sql' => $sql, 'term' => $query, 'correction' => $correction, 'direct' => $alternatives ? $direct : ''];
+				return $this->resolved[$key] = ['sql' => $sql, 'total' => $total, 'term' => $query, 'correction' => $correction, 'direct' => $alternatives ? $direct : ''];
 			}
 		}
 		return $this->resolved[$key] = $empty;
@@ -213,6 +275,7 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 	public function smartTotal(array $data): int {
 		$match = $this->resolve($data);
 		$this->remember($match);
+		if (isset($match['total'])) return $match['total'];
 		return $match['sql'] ? (int)$this->db->query("SELECT COUNT(*) AS total " . $match['sql'])->row['total'] : 0;
 	}
 
@@ -250,7 +313,8 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 			$language = (int)$this->config->get('config_language_id');
 			$page = "SELECT p.product_id " . $match['sql'] . $order . " LIMIT $start,$limit";
 
-			return $this->db->query("SELECT p.*, pd.*, $columns FROM ($page) AS hits
+			$hint = defined('OCN_RE_VERSION') && (string)$this->config->get('re_catalog_fast') !== '0' ? 'STRAIGHT_JOIN ' : '';
+			return $this->db->query("SELECT {$hint}p.*, pd.*, $columns FROM ($page) AS hits
 				JOIN " . DB_PREFIX . "product p ON p.product_id = hits.product_id
 				JOIN " . DB_PREFIX . "product_description pd ON pd.product_id = p.product_id AND pd.language_id = $language" . $order)->rows;
 		}
