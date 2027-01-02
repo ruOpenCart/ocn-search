@@ -76,17 +76,36 @@ if (!is_dir($distDir) && !mkdir($distDir, 0777, true) && !is_dir($distDir)) {
 	exit(1);
 }
 
+$checksumPath = $zipPath . '.sha256';
+if (is_file($checksumPath) && !unlink($checksumPath)) {
+    throw new RuntimeException('Не удалось удалить прежнюю контрольную сумму.');
+}
+
 if (is_file($zipPath)) {
 	unlink($zipPath);
 }
 
 $entries = writeZip($stagingDir, $zipPath);
 
+if (!in_array('system/library/report.php', $entries, true)) {
+	fwrite(STDERR, "В ZIP нет библиотеки отчёта.\n");
+	exit(1);
+}
+
 foreach (array_merge(['install.json', 'admin/controller/other/search.php', 'admin/model/migrate.php', 'admin/view/template/other/search.twig', 'admin/view/javascript/search.js', 'admin/view/stylesheet/search.css', 'admin/language/en-gb/other/search.php', 'admin/language/ru-ru/other/search.php', 'catalog/controller/search.php', 'catalog/controller/event/search.php', 'catalog/model/search.php', 'catalog/language/en-gb/search.php', 'catalog/language/ru-ru/search.php', 'catalog/view/javascript/search.js', 'catalog/view/stylesheet/search.css', 'system/library/search.php', 'system/library/kit/kit.json'], $kitFiles) as $required) {
 	if (!in_array($required, $entries, true)) {
 		fwrite(STDERR, "В zip нет {$required}\n");
 		exit(1);
 	}
+}
+
+$hash = hash_file('sha256', $zipPath);
+if ($hash === false) {
+    throw new RuntimeException('Не удалось вычислить SHA-256 архива.');
+}
+$checksum = $hash . '  ' . basename($zipPath) . "\n";
+if (file_put_contents($checksumPath, $checksum, LOCK_EX) !== strlen($checksum)) {
+    throw new RuntimeException('Не удалось сохранить SHA-256 архива.');
 }
 
 fwrite(STDOUT, 'Версия: ' . $install['version'] . PHP_EOL);

@@ -1,27 +1,14 @@
-{{ header }}{{ column_left }}
-<div id="content">
-  {{ ocn_notice }}
-  <div class="page-header"><div class="container-fluid">
-    <h1>{{ heading_title }}</h1>
-    <ol class="breadcrumb">{% for crumb in breadcrumbs %}<li class="breadcrumb-item"><a href="{{ crumb.href }}">{{ crumb.text }}</a></li>{% endfor %}</ol>
-  </div></div>
-  <div class="container-fluid" id="ocn-search-editor">
-    <div class="ocn-search-actions">
-      <button type="button" class="btn btn-light" data-settings-reset data-confirm="{{ text_settings_reset|escape('html_attr') }}"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> {{ button_settings_reset }}</button>
-      <a class="btn btn-light" href="{{ back }}" data-back><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> {{ button_cancel }}</a>
-      <button type="submit" form="form-ocn-search" class="btn btn-outline-primary"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> {{ button_save }}</button>
-      <button type="submit" form="form-ocn-search" class="btn btn-primary" data-close><i class="fa-solid fa-check" aria-hidden="true"></i> {{ button_save_close }}</button>
-    </div>
-    <form id="form-ocn-search" class="card" action="{{ save }}" method="post" novalidate data-failure="{{ error_request }}">
+    {{ actions }}
+    <form id="form-ocn-search" class="card" action="{{ save|e }}" method="post" novalidate data-failure="{{ error_request|e('html_attr') }}" data-return="{{ return_url|e('html_attr') }}" data-modify="{{ report_modify ? '1' : '0' }}">
       <div class="ocn-search-tabs" role="tablist" aria-label="{{ text_edit }}">
-        {% for tab in ['general','settings_history','settings_backups','version'] %}
+        {% for tab in ['general','miss_report','settings_history','settings_backups','version'] %}
           <button type="button" id="ocn-search-tab-{{ tab }}" role="tab" data-tab="{{ tab }}" aria-controls="ocn-search-{{ tab }}" aria-selected="{{ loop.first ? 'true' : 'false' }}"{% if not loop.first %} tabindex="-1"{% endif %}>{{ _context['tab_' ~ tab] }}</button>
         {% endfor %}
       </div>
-      <div role="alert" hidden data-message></div>
+      <div role="alert" id="ocn-search-message" tabindex="-1" hidden data-message></div>
       <section id="ocn-search-general" role="tabpanel" aria-labelledby="ocn-search-tab-general" tabindex="0">
         <p class="text-muted">{{ text_about }}</p>
-        {% for key, value in {status: status, suggest: suggest, history: history} %}
+        {% for key, value in {suggest: suggest, history: history, miss_report: miss_report} %}
           <div class="form-check form-switch form-switch-lg mb-1">
             <input type="hidden" name="{{ key }}" value="0"/>
             <input type="checkbox" role="switch" name="{{ key }}" id="input-{{ key }}" value="1" class="form-check-input"{% if value %} checked{% endif %} aria-describedby="help-{{ key }}"/>
@@ -49,13 +36,42 @@
           {% endfor %}
         </fieldset>
       </section>
+      <section id="ocn-search-miss_report" role="tabpanel" aria-labelledby="ocn-search-tab-miss_report" tabindex="0" hidden>
+        <p class="text-muted">{{ text_report_period }}</p>
+        {% if not miss_report %}<p class="text-muted">{{ text_report_disabled }}</p>{% endif %}
+        {% if report_modify %}<p class="form-text">{{ help_report_synonym }}</p>{% endif %}
+        {% for key, rows in misses %}
+          <h2 class="h5">{{ _context['entry_' ~ key] }}</h2>
+          {% if rows %}
+            <div class="table-responsive mb-4">
+              <table class="table table-striped align-middle">
+                <thead><tr>
+                  <th scope="col">{{ column_report_query }}</th>
+                  <th scope="col" class="text-end">{{ column_report_hits }}</th>
+                  {% if report_modify %}<th scope="col">{{ column_report_action }}</th>{% endif %}
+                </tr></thead>
+                <tbody>
+                  {% for row in rows %}
+                    <tr>
+                      <td class="text-break"><bdi>{{ row.term|e }}</bdi></td>
+                      <td class="text-end">{{ row.hits }}</td>
+                      {% if report_modify %}
+                        <td><button type="button" class="btn btn-outline-primary btn-sm" data-report-dictionary="{{ key|e('html_attr') }}" data-report-term="{{ row.term|e('html_attr') }}" aria-label="{{ button_report_synonym|e('html_attr') }} {{ row.term|e('html_attr') }}">{{ button_report_synonym }}</button></td>
+                      {% endif %}
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% else %}
+            <p class="text-muted mb-4">{{ text_report_empty }}</p>
+          {% endif %}
+        {% endfor %}
+      </section>
       <section role="tabpanel" id="ocn-search-settings_history" aria-labelledby="ocn-search-tab-settings_history" tabindex="0" hidden
                data-settings-history data-url="{{ settings_history_url }}" data-kind="search" data-id="0" data-labels="{{ history_labels|escape('html_attr') }}"></section>
       <section role="tabpanel" id="ocn-search-settings_backups" aria-labelledby="ocn-search-tab-settings_backups" tabindex="0" data-settings-backups hidden></section>
       <section id="ocn-search-version" role="tabpanel" aria-labelledby="ocn-search-tab-version" tabindex="0" hidden>{{ version_panel }}</section>
     </form>
-  </div>
-  <script src="../extension/ocn_search/admin/view/javascript/search.js?v={{ script_revision }}"></script>
-</div>
+  <script src="../extension/ocn_search/admin/view/javascript/search.js?v={{ script_revision }}" defer></script>
 <script src="../extension/ocn_search/admin/view/javascript/kit/settings-history.js?v={{ settings_history_revision }}" defer></script>
-{{ footer }}

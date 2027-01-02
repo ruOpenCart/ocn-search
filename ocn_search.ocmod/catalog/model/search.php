@@ -2,8 +2,10 @@
 namespace Opencart\Catalog\Model\Extension\OcnSearch;
 
 use Opencart\System\Library\Extension\OcnSearch\Search as Settings;
+use Opencart\System\Library\Extension\OcnSearch\Report;
 
 require_once DIR_EXTENSION . 'ocn_search/system/library/search.php';
+require_once DIR_EXTENSION . 'ocn_search/system/library/report.php';
 
 /**
  * Search of the store: products by name, tag, model and the codes of product_code (SKU and others), with the correction of
@@ -221,6 +223,13 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 		if (isset($this->resolved[$key])) return $this->resolved[$key];
 		$empty = ['sql' => '', 'term' => '', 'correction' => '', 'direct' => ''];
 		if ($term === '' || mb_strlen(html_entity_decode($term, ENT_QUOTES, 'UTF-8')) > 128 || mb_strlen($tag) > 128) return $empty;
+		if ($tag === '' && ($variant = $this->exactVariant($term))) {
+			$sql = $scope . ' AND p.product_id=' . $variant;
+			// A product excluded by the current search filters must stay excluded.
+			if ($this->db->query("SELECT p.product_id $sql LIMIT 1")->num_rows) {
+				return $this->resolved[$key] = ['sql'=>$sql, 'total'=>1, 'term'=>$term, 'correction'=>'', 'direct'=>''];
+			}
+		}
 		foreach (['original', 'layout', 'typo'] as $mode) {
 			$query = match ($mode) {
 				'original' => $term,
@@ -263,6 +272,12 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 		return $this->resolved[$key] = $empty;
 	}
 
+	private function exactVariant(string $term): ?int {
+		$id = null;
+		$this->event->trigger('ocn_search/exact_variant', [html_entity_decode($term, ENT_QUOTES, 'UTF-8'), &$id]);
+		return is_int($id) && $id > 0 ? $id : null;
+	}
+
 	public function correction(array $data): string {
 		return $this->resolve($data)['correction'];
 	}
@@ -275,8 +290,19 @@ class Search extends \Opencart\Catalog\Model\Catalog\Product {
 	public function smartTotal(array $data): int {
 		$match = $this->resolve($data);
 		$this->remember($match);
-		if (isset($match['total'])) return $match['total'];
-		return $match['sql'] ? (int)$this->db->query("SELECT COUNT(*) AS total " . $match['sql'])->row['total'] : 0;
+		$total = $match['total'] ?? ($match['sql'] ? (int)$this->db->query("SELECT COUNT(*) AS total " . $match['sql'])->row['total'] : 0);
+		if ($this->config->get('ocn_search_report_pending')) {
+			$this->config->set('ocn_search_report_pending', false);
+			$this->config->set('ocn_search_report_counted', true);
+			if (!$total) {
+				try {
+					(new Report($this->db))->record((string)$this->config->get('config_language'), $data['filter_search']);
+				} catch (\Exception) {
+					// The optional report must not interrupt storefront search.
+				}
+			}
+		}
+		return $total;
 	}
 
 	private function orderSql(string $term, array $data, string $direct): string {

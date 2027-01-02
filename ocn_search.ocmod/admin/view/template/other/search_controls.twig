@@ -1,0 +1,12 @@
+{% if part == 'status' %}
+  <div class="form-check form-switch">
+    <input type="hidden" form="form-ocn-search" name="status" value="0">
+    <input type="checkbox" role="switch" class="form-check-input" form="form-ocn-search" name="status" value="1" id="input-status" aria-describedby="help-status"{% if status %} checked{% endif %}{% if not modify %} disabled{% endif %}>
+    <label for="input-status" class="form-check-label">{{ entry_status|e }}</label>
+  </div>
+  <div id="help-status" class="form-text">{{ help_status|e }}</div>
+{% elseif part == 'reset' %}
+  <button type="button" class="btn btn-light" data-settings-reset>{{ button_settings_reset|e }}</button>
+{% elseif part == 'discard' %}
+  <button type="button" class="btn btn-danger" data-search-discard>{{ button_discard|e }}</button>
+{% endif %}

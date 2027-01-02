@@ -41,6 +41,13 @@ class Search extends \Opencart\System\Engine\Controller {
 			return;
 		}
 
+		if ($route === 'catalog/product.getTotalProducts' && $this->settings()['miss_report']
+			&& ($this->request->server['REQUEST_METHOD'] ?? '') === 'GET'
+			&& empty($data['start']) && empty($data['filter_category_id']) && empty($data['filter_description'])
+			&& ($data['filter_tag'] ?? $data['filter_search']) === $data['filter_search']
+			&& !$this->config->get('ocn_search_report_counted')) {
+			$this->config->set('ocn_search_report_pending', true);
+		}
 		$route = 'extension/ocn_search/search.' . ($route === 'catalog/product.getProducts' ? 'smartProducts' : 'smartTotal');
 	}
 
@@ -129,7 +136,7 @@ class Search extends \Opencart\System\Engine\Controller {
 	}
 
 	/**
-	 * @return array<string, int>
+	 * @return array<string, int|string>
 	 */
 	private function settings(): array {
 		if ($this->settings === null) {

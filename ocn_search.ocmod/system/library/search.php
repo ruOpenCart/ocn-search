@@ -23,9 +23,9 @@ final class Search {
 	];
 
 	/** Name without the group prefix => default. status: the whole package (smart results and suggestions), suggest: dropdown under the field. */
-	public const DEFAULTS = ['status' => 1, 'suggest' => 1, 'history' => 0, 'limit' => 6];
+	public const DEFAULTS = ['status' => 1, 'suggest' => 1, 'history' => 0, 'miss_report' => 0, 'limit' => 6];
 
-	public const SWITCHES = ['status', 'suggest', 'history'];
+	public const SWITCHES = ['status', 'suggest', 'history', 'miss_report'];
 
 	/** Name => [min, max] of the numeric settings. */
 	public const RANGES = ['limit' => [1, 10]];
@@ -93,7 +93,7 @@ final class Search {
 		return $groups;
 	}
 
-	private static function normalize(string $term): string {
+	public static function normalize(string $term): string {
 		return mb_strtolower(trim((string)preg_replace('/\s+/u', ' ', $term)), 'UTF-8');
 	}
 
@@ -113,7 +113,8 @@ final class Search {
 		$result = [];
 
 		foreach (self::SWITCHES as $key) {
-			if (!in_array((string)($stored[self::GROUP . '_' . $key] ?? ''), ['0', '1'], true)) {
+			$value = $stored[self::GROUP . '_' . $key] ?? ($key === 'miss_report' ? '0' : '');
+			if (!is_scalar($value) || !in_array((string)$value, ['0', '1'], true)) {
 				$result[] = $key;
 			}
 		}

@@ -1,4 +1,21 @@
 <?php
+$_['text_discard_title'] = 'Discard changes?';
+$_['text_discard_message'] = 'Unsaved search settings will be lost.';
+$_['button_discard_close'] = 'Close';
+$_['button_keep_editing'] = 'Keep editing';
+$_['button_discard'] = 'Discard changes';
+$_['tab_miss_report'] = 'No results';
+$_['entry_miss_report'] = 'Collect searches with no results';
+$_['help_miss_report'] = 'Off by default. Search terms may contain personal data. The report stores the query, language, day and count. It does not store identity or IP addresses. Uninstalling Search deletes the report.';
+$_['text_report_period'] = 'Top 100 queries per language over the last 30 days (UTC). Only searches on the first results page without category or description filters count. Case and extra spaces are ignored.';
+$_['text_report_disabled'] = 'Enable collection in Settings and save to start the report.';
+$_['help_report_synonym'] = 'Add synonym places the query in its language dictionary. Enter the matching term and save the settings.';
+$_['text_report_empty'] = 'No queries in this period.';
+$_['column_report_query'] = 'Query';
+$_['column_report_hits'] = 'Count';
+$_['column_report_action'] = 'Action';
+$_['button_report_synonym'] = 'Add synonym';
+$_['error_report_storage'] = 'Could not create report storage. Check database permissions and try again.';
 $_['text_synonyms'] = 'Synonym dictionaries';
 $_['entry_synonyms_ru'] = 'Russian (ru-ru)';
 $_['entry_synonyms_en'] = 'English (en-gb)';
